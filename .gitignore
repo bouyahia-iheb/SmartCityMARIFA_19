@@ -1,0 +1,24 @@
+# Fichiers système
+.DS_Store
+
+# IDE
+.vscode/
+.history/
+
+# Environnements Python
+venv/
+env/
+__pycache__/
+*.pyc
+
+# Dépendances Node
+node_modules/
+.next/
+
+# Modèles IA lourds (GitHub limite à 100 MB par fichier)
+*.pt
+*.pth
+*.onnx
+
+# Variables d'environnement et secrets
+.env

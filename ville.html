@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Smart City — Simulation IA Globale</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body { overflow:hidden; background:#87ceeb; font-family:'DM Sans',sans-serif; color:#1a2035; }
+    #canvas-container { position:fixed; inset:0; }
+
+    /* ── HUD ── */
+    #header {
+      position:fixed; top:0; left:0; right:0; height:52px; z-index:20;
+      background:rgba(255,255,255,0.92);
+      border-bottom:1.5px solid rgba(30,80,200,0.12);
+      backdrop-filter:blur(10px);
+      display:flex; align-items:center; padding:0 24px; gap:18px;
+    }
+    .brand { font-family:'Space Mono',monospace; font-size:13px; font-weight:700; letter-spacing:.1em; color:#1a4acc; text-transform:uppercase; }
+    .brand span { color:#e53935; }
+    .divider { width:1px; height:24px; background:rgba(0,0,0,0.12); }
+    .hstat { display:flex; align-items:center; gap:6px; font-size:12px; color:#667; }
+    .hstat strong { font-family:'Space Mono',monospace; font-size:13px; color:#1a2035; }
+    .ml-auto { margin-left:auto; }
+
+    .pill {
+      display:flex; align-items:center; gap:7px;
+      padding:5px 12px; border-radius:20px;
+      font-size:11px; font-weight:600; letter-spacing:.06em;
+      font-family:'Space Mono',monospace; border:1.5px solid;
+    }
+    .pill.green  { background:rgba(0,180,100,.1); border-color:rgba(0,180,100,.4); color:#007a44; }
+    .pill.ambulance { background:rgba(220,30,180,.12); border-color:rgba(220,30,180,.5); color:#9b0080; animation:ambFlash .5s ease-in-out infinite alternate; }
+    @keyframes ambFlash { from{opacity:1} to{opacity:.5} }
+
+    #panel-left {
+      position:fixed; top:64px; left:16px; width:220px; z-index:20;
+      display:flex; flex-direction:column; gap:10px;
+    }
+    .card {
+      background:rgba(255,255,255,0.91);
+      border:1px solid rgba(30,80,200,0.1);
+      border-radius:10px; backdrop-filter:blur(12px); padding:13px 15px;
+      box-shadow:0 2px 12px rgba(0,0,0,0.07);
+    }
+    .clabel {
+      font-size:10px; letter-spacing:.12em; text-transform:uppercase;
+      color:rgba(26,32,53,0.4); margin-bottom:10px; font-family:'Space Mono',monospace;
+    }
+    .mrow { display:flex; justify-content:space-between; align-items:baseline; padding:5px 0; border-bottom:1px solid rgba(0,0,0,0.05); }
+    .mrow:last-child { border-bottom:none; }
+    .mname { font-size:12px; color:#667; }
+    .mval { font-family:'Space Mono',monospace; font-size:13px; color:#1a2035; }
+    .mval.blue  { color:#1a4acc; }
+    .mval.green { color:#007a44; }
+    .mval.ambu  { color:#9b0080; font-weight:700; }
+
+    #panel-right {
+      position:fixed; top:64px; right:16px; width:220px; z-index:20;
+      display:flex; flex-direction:column; gap:10px;
+    }
+    #ai-log { max-height:110px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
+    .log-entry { font-size:11px; color:#445; padding:4px 7px; background:rgba(0,0,0,0.03); border-radius:4px; border-left:3px solid #1a4acc; }
+    .log-entry.ambu { border-left-color:#e53935; background:rgba(229,57,53,0.05); color:#c62828; font-weight:600; }
+
+    button {
+      width:100%; padding:10px; border-radius:6px; border:none; font-family:'Space Mono',monospace; font-size:11px; font-weight:700; color:white; cursor:pointer;
+      background:linear-gradient(135deg,#e53935,#c62828); transition:opacity 0.2s;
+    }
+    button:hover { opacity:0.9; }
+    button:disabled { opacity:0.5; cursor:not-allowed; }
+
+    .controls-hint {
+      position:fixed; bottom:20px; left:50%; transform:translateX(-50%);
+      background:rgba(0,0,0,0.6); color:white; padding:8px 16px; border-radius:20px;
+      font-size:12px; font-family:'Space Mono',monospace; pointer-events:none; z-index:20;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <div id="header">
+    <div class="brand">Smart<span>City</span></div>
+    <div class="divider"></div>
+    <div class="hstat"><strong>4</strong> Carrefours Actifs</div>
+    <div class="divider"></div>
+    <div class="hstat">Grille de Trafic : <strong style="color:#007a44">FLUIDE</strong></div>
+    
+    <div class="pill green ml-auto" id="status-pill">
+      <div class="pdot"></div><span id="status-text">RÉSEAU OPÉRATIONNEL</span>
+    </div>
+  </div>
+  
+  <div id="panel-left">
+    <div class="card">
+      <div class="clabel">Métriques Globales</div>
+      <div class="mrow"><span class="mname">Véhicules Actifs</span><span class="mval blue" id="m-cars">0</span></div>
+      <div class="mrow"><span class="mname">Carrefours IA</span><span class="mval">4 / 4</span></div>
+      <div class="mrow"><span class="mname">Ambulances</span><span class="mval ambu" id="m-ambu">0</span></div>
+      <div class="mrow"><span class="mname">Uptime Ville</span><span class="mval green" id="m-uptime">00:00</span></div>
+    </div>
+  </div>
+
+  <div id="panel-right">
+    <div class="card">
+      <div class="clabel">Log IA (Ville)</div>
+      <div id="ai-log"></div>
+    </div>
+    <div class="card" style="pointer-events:auto;">
+      <div class="clabel">Urgences</div>
+      <button id="btn-ambu" onclick="spawnAmbulance()">🚑 Déclencher Ambulance</button>
+    </div>
+  </div>
+
+  <div class="controls-hint">🖱️ Clic Gauche: Tourner | Molette: Zoomer | Clic Droit: Déplacer</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // ── SCÈNE ──
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87ceeb);
+    scene.fog = new THREE.Fog(0x87ceeb, 400, 800);
+
+    const aspect = window.innerWidth/window.innerHeight;
+    const dCam = 140; // Vue isométrique large
+    const camera = new THREE.OrthographicCamera(-dCam*aspect, dCam*aspect, dCam, -dCam, 1, 2000);
+    camera.position.set(200, 200, 200);
+    camera.lookAt(0, 0, 0);
+
+    const renderer = new THREE.WebGLRenderer({antialias:true});
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.maxPolarAngle = Math.PI / 2 - 0.05;
+    controls.minZoom = 0.3; controls.maxZoom = 3;
+
+    // ── LUMIÈRES JOUR ──
+    const sun = new THREE.DirectionalLight(0xfff5e0, 2.0);
+    sun.position.set(100, 250, 100);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048,2048);
+    sun.shadow.camera.near = 1; sun.shadow.camera.far = 1000;
+    sun.shadow.camera.left = -400; sun.shadow.camera.bottom = -400;
+    sun.shadow.camera.right = 400; sun.shadow.camera.top = 400;
+    scene.add(sun);
+    scene.add(new THREE.AmbientLight(0xd0e8ff, 1.0));
+    scene.add(new THREE.HemisphereLight(0x87ceeb, 0x4a8520, 0.7));
+
+    // ── MATÉRIAUX ──
+    const M = {
+      asphalt:   new THREE.MeshStandardMaterial({color:0x3d3d3d, roughness:0.95}),
+      sidewalk:  new THREE.MeshStandardMaterial({color:0xc8c0a8, roughness:0.9}),
+      marking:   new THREE.MeshStandardMaterial({color:0xe8e8e0, roughness:0.8}),
+      grass:     new THREE.MeshStandardMaterial({color:0x4a8520, roughness:1.0}),
+      pole:      new THREE.MeshStandardMaterial({color:0x2a2a2a, roughness:0.6, metalness:0.4}),
+      lightBox:  new THREE.MeshStandardMaterial({color:0x111111, roughness:0.8}),
+      b1:        new THREE.MeshStandardMaterial({color:0xc8c0b0, roughness:0.7}),
+      b2:        new THREE.MeshStandardMaterial({color:0xb0bec5, roughness:0.6, metalness:0.1}),
+      b3:        new THREE.MeshStandardMaterial({color:0xe8dcc8, roughness:0.8}),
+      glass:     new THREE.MeshStandardMaterial({color:0x99bbdd, roughness:0.05, metalness:0.5, transparent:true, opacity:0.7}),
+    };
+
+    // ── GRAPHE DE LA VILLE ──
+    const D = 140; // Espacement carrefours
+    const EX = 400; // Limite routes
+    const NODES = {
+      N0: { x: -D, z: -D }, N1: { x: D, z: -D },
+      N2: { x: -D, z: D },  N3: { x: D, z: D },
+      W0: { x: -EX, z: -D, isExit: true }, E1: { x: EX, z: -D, isExit: true },
+      W2: { x: -EX, z: D, isExit: true },  HOSP: { x: EX, z: D, isExit: true, isHospital: true },
+      N_0:{ x: -D, z: -EX, isExit: true }, N_1:{ x: D, z: -EX, isExit: true },
+      S_2:{ x: -D, z: EX, isExit: true },  S_3:{ x: D, z: EX, isExit: true }
+    };
+    const GRAPH = {
+      N0: ["N1", "N2", "W0", "N_0"], N1: ["N0", "N3", "E1", "N_1"],
+      N2: ["N0", "N3", "W2", "S_2"], N3: ["N1", "N2", "HOSP", "S_3"],
+      W0: ["N0"], E1: ["N1"], W2: ["N2"], HOSP: ["N3"],
+      N_0: ["N0"], N_1: ["N1"], S_2: ["N2"], S_3: ["N3"]
+    };
+
+    // ── SOL & ROUTES ──
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1000,1000), M.grass);
+    ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
+
+    const roadW = 24;
+    function addRoad(x, z, w, h) {
+       const r = new THREE.Mesh(new THREE.PlaneGeometry(w, h), M.asphalt);
+       r.rotation.x = -Math.PI/2; r.position.set(x, 0.04, z); r.receiveShadow = true; scene.add(r);
+    }
+    // Routes horizontales
+    addRoad(0, -D, 800, roadW); addRoad(0, D, 800, roadW);
+    // Routes verticales
+    addRoad(-D, 0, roadW, 800); addRoad(D, 0, roadW, 800);
+
+    // Trottoirs
+    function addSidewalk(x, z, w, h) {
+       const tw = new THREE.Mesh(new THREE.PlaneGeometry(w, h), M.sidewalk);
+       tw.rotation.x = -Math.PI/2; tw.position.set(x, 0.03, z); tw.receiveShadow = true; scene.add(tw);
+    }
+    // Horizontaux
+    addSidewalk(0, -D - 15, 800, 6); addSidewalk(0, -D + 15, 800, 6);
+    addSidewalk(0, D - 15, 800, 6);  addSidewalk(0, D + 15, 800, 6);
+    // Verticaux
+    addSidewalk(-D - 15, 0, 6, 800); addSidewalk(-D + 15, 0, 6, 800);
+    addSidewalk(D - 15, 0, 6, 800);  addSidewalk(D + 15, 0, 6, 800);
+
+    // ── MARQUAGES ET PASSAGES PIÉTONS ──
+    function createMarkings(cx, cz) {
+       for(let i=-20; i<=20; i+=4){
+         if(Math.abs(i) < 2) continue; // Centre vide
+         // Horizontales
+         const lh=new THREE.Mesh(new THREE.PlaneGeometry(2,0.5),M.marking);
+         lh.rotation.x=-Math.PI/2; lh.position.set(cx+i*2, 0.06, cz); scene.add(lh);
+         // Verticales
+         const lv=new THREE.Mesh(new THREE.PlaneGeometry(0.5,2),M.marking);
+         lv.rotation.x=-Math.PI/2; lv.position.set(cx, 0.06, cz+i*2); scene.add(lv);
+       }
+       // Passages piétons
+       for(let i=-3;i<=3;i++){
+         [-18, 18].forEach(o=>{
+           const z=new THREE.Mesh(new THREE.PlaneGeometry(24,1.5),M.marking);
+           z.rotation.x=-Math.PI/2; z.position.set(cx, 0.06, cz+o+i*3.2); scene.add(z);
+           const zh=new THREE.Mesh(new THREE.PlaneGeometry(1.5,24),M.marking);
+           zh.rotation.x=-Math.PI/2; zh.position.set(cx+o+i*3.2, 0.06, cz); scene.add(zh);
+         });
+       }
+    }
+    createMarkings(-D, -D); createMarkings(D, -D);
+    createMarkings(-D, D);  createMarkings(D, D);
+
+    // ── BÂTIMENTS ──
+    function makeBuilding(x,z,w,h,dep,mat){
+      const g=new THREE.Group();
+      const body=new THREE.Mesh(new THREE.BoxGeometry(w,h,dep),mat);
+      body.position.y=h/2; body.castShadow=true; body.receiveShadow=true; g.add(body);
+      const cols=Math.max(2,Math.floor(w/3)), rows=Math.max(2,Math.floor(h/5));
+      for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+        const win=new THREE.Mesh(new THREE.PlaneGeometry(1,1.3),M.glass);
+        win.position.set(-w/2+1.5+c*(w-2)/(cols-1||1), h*0.2+r*(h*0.55/(rows-1||1)), dep/2+0.05);
+        g.add(win);
+        const winB=win.clone(); winB.position.z=-dep/2-0.05; winB.rotation.y=Math.PI; g.add(winB);
+      }
+      if(h>20){
+        const ant=new THREE.Mesh(new THREE.CylinderGeometry(.2,.2,6,6),M.pole); ant.position.y=h+3; g.add(ant);
+      }
+      g.position.set(x,0,z); scene.add(g);
+    }
+
+    function populateBlock(startX, endX, startZ, endZ) {
+       for(let i=0; i<6; i++) {
+          const w = 15 + Math.random()*20;
+          const h = 20 + Math.random()*50;
+          const d = 15 + Math.random()*20;
+          const x = startX + w/2 + Math.random()*(endX - startX - w);
+          const z = startZ + d/2 + Math.random()*(endZ - startZ - d);
+          const mat = [M.b1, M.b2, M.b3][Math.floor(Math.random()*3)];
+          makeBuilding(x, z, w, h, d, mat);
+       }
+    }
+    
+    // Générer les blocs autour des routes
+    populateBlock(-D+20, D-20, -D+20, D-20);
+    populateBlock(-300, -D-20, -D+20, D-20); // Gauche
+    populateBlock(D+20, 200, -D+20, D-20);   // Droite (sans déborder sur Hôpital)
+    populateBlock(-D+20, D-20, -300, -D-20); // Haut
+    populateBlock(-D+20, D-20, D+20, 300);   // Bas
+
+    // ── HÔPITAL (Coin Est-Bas) ──
+    const hospGroup = new THREE.Group();
+    hospGroup.position.set(EX - 40, 0, D);
+    const hospBase = new THREE.Mesh(new THREE.BoxGeometry(40, 20, 40), new THREE.MeshStandardMaterial({color: 0xffffff}));
+    hospBase.position.y = 10; hospBase.castShadow = true; hospGroup.add(hospBase);
+    const hospTower = new THREE.Mesh(new THREE.BoxGeometry(20, 40, 20), new THREE.MeshStandardMaterial({color: 0xffffff}));
+    hospTower.position.y = 30; hospTower.castShadow = true; hospGroup.add(hospTower);
+    const heli = new THREE.Mesh(new THREE.CylinderGeometry(8,8,1,16), new THREE.MeshStandardMaterial({color:0x333333}));
+    heli.position.y = 50.5; hospGroup.add(heli);
+    const crossMat = new THREE.MeshStandardMaterial({color: 0xe53935});
+    const c1 = new THREE.Mesh(new THREE.BoxGeometry(10, 4, 21), crossMat); c1.position.y = 35; hospGroup.add(c1);
+    const c2 = new THREE.Mesh(new THREE.BoxGeometry(4, 10, 21), crossMat); c2.position.y = 35; hospGroup.add(c2);
+    const c3 = new THREE.Mesh(new THREE.BoxGeometry(21, 4, 10), crossMat); c3.position.y = 35; hospGroup.add(c3);
+    const c4 = new THREE.Mesh(new THREE.BoxGeometry(21, 10, 4), crossMat); c4.position.y = 35; hospGroup.add(c4);
+    scene.add(hospGroup);
+
+    // ── DÉCORS NATURELS ──
+    function makeTree(x,z,h=5){
+      const g=new THREE.Group();
+      const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.3,.4,h*.4,8),new THREE.MeshStandardMaterial({color:0x4a2e0a,roughness:1}));
+      trunk.position.y=h*.2; trunk.castShadow=true; g.add(trunk);
+      const top=new THREE.Mesh(new THREE.ConeGeometry(h*.42,h*.7,8),new THREE.MeshStandardMaterial({color:0x2d6a1a,roughness:1}));
+      top.position.y=h*.7; top.castShadow=true; g.add(top);
+      g.position.set(x,0,z); scene.add(g);
+    }
+    function makeLamp(x,z){
+      const g=new THREE.Group();
+      const pole=new THREE.Mesh(new THREE.CylinderGeometry(.3,.4,14,8),M.pole); pole.position.y=7; pole.castShadow=true; g.add(pole);
+      const arm=new THREE.Mesh(new THREE.BoxGeometry(4,.4,.4),M.pole); arm.position.set(2,14,0); g.add(arm);
+      const head=new THREE.Mesh(new THREE.SphereGeometry(.7,8,8),new THREE.MeshStandardMaterial({color:0xddddaa,roughness:.3}));
+      head.position.set(4,14,0); g.add(head);
+      g.position.set(x,0,z); scene.add(g);
+    }
+    
+    // Pour chaque carrefour
+    [-D, D].forEach(cx => {
+      [-D, D].forEach(cz => {
+         // Arbres et buissons
+         [-25, 25].forEach(o1 => {
+           [-25, 25].forEach(o2 => {
+              makeTree(cx+o1, cz+o2, 6);
+              const bush=new THREE.Mesh(new THREE.SphereGeometry(2.5,8,8),new THREE.MeshStandardMaterial({color:0x3a7a18,roughness:1}));
+              bush.position.set(cx+o1*.7, .8, cz+o2*.7); scene.add(bush);
+           });
+         });
+         // Lampadaires
+         makeLamp(cx-18, cz-25); makeLamp(cx+18, cz-25);
+         makeLamp(cx-18, cz+25); makeLamp(cx+18, cz+25);
+      });
+    });
+
+    // ── FEUX TRICOLORES ──
+    const tfBulbs = {}; 
+    function makeTrafficLight(cx, cz, rotY, dirName, nodeId){
+      const g=new THREE.Group();
+      const pole=new THREE.Mesh(new THREE.BoxGeometry(1.2,20,1.2),M.pole); pole.position.y=10; pole.castShadow=true; g.add(pole);
+      const box=new THREE.Mesh(new THREE.BoxGeometry(4.5,12,3),M.lightBox); box.position.y=16; g.add(box);
+      const bulbs=[];
+      [[0,20,1.6],[0,16,1.6],[0,12,1.6]].forEach(([bx,by,bz])=>{
+        const mat=new THREE.MeshBasicMaterial({color:0x111111});
+        const b=new THREE.Mesh(new THREE.SphereGeometry(1.2,16,16),mat); b.position.set(bx,by,bz); g.add(b); bulbs.push(b);
+      });
+      const h2=new THREE.Mesh(new THREE.BoxGeometry(3,11,.5),M.lightBox); h2.position.set(0,16,2.3); g.add(h2);
+      g.position.set(cx,0,cz); g.rotation.y=rotY; scene.add(g);
+      
+      if(!tfBulbs[nodeId]) tfBulbs[nodeId] = {};
+      tfBulbs[nodeId][dirName] = bulbs;
+    }
+
+    ["N0", "N1", "N2", "N3"].forEach(id => {
+       const node = NODES[id];
+       makeTrafficLight(node.x-16, node.z-16, 0,        "S", id); // Vient du Sud
+       makeTrafficLight(node.x+16, node.z+16, Math.PI,  "N", id);
+       makeTrafficLight(node.x-16, node.z+16, Math.PI/2,"E", id);
+       makeTrafficLight(node.x+16, node.z-16,-Math.PI/2,"W", id);
+    });
+
+    const BULB_COLORS = [0xff2222, 0xff9900, 0x00ee44];
+    function setIntersectionLights(nodeId, lightMode) {
+      ["N", "S", "E", "W"].forEach(d => {
+         const isG = lightMode === d + "_GREEN";
+         const isA = lightMode === d + "_ORANGE";
+         const isAmbu = lightMode.startsWith("AMBULANCE_") && lightMode.endsWith(d);
+         const idx = (isG || isAmbu) ? 2 : (isA ? 1 : 0);
+         
+         const bulbs = tfBulbs[nodeId][d];
+         if(bulbs) {
+            bulbs.forEach((b,i) => {
+               b.material.color.setHex(i===idx ? BULB_COLORS[i] : 0x111111);
+            });
+         }
+      });
+    }
+
+    // ── IA DES INTERSECTIONS ──
+    function getIncomingDir(fromNodeId, toNodeId) {
+      const from = NODES[fromNodeId]; const to = NODES[toNodeId];
+      if(from.x < to.x) return "W"; // Vient de l'Ouest
+      if(from.x > to.x) return "E";
+      if(from.z < to.z) return "N";
+      if(from.z > to.z) return "S";
+      return "N";
+    }
+
+    class Intersection {
+      constructor(id) {
+        this.id = id;
+        this.node = NODES[id];
+        this.lightMode = "N_GREEN";
+        this.phaseStart = Date.now();
+        this.phaseDur = 4000;
+        this.transitioning = false;
+        this.overrideAmbu = null;
+        setIntersectionLights(this.id, this.lightMode);
+      }
+
+      update(vehicles) {
+        if(this.transitioning) return;
+        
+        // Mode Ambulance
+        if (this.overrideAmbu) {
+          if (this.lightMode !== this.overrideAmbu + "_GREEN") {
+             this.transitioning = true;
+             setIntersectionLights(this.id, this.lightMode.charAt(0) + "_ORANGE");
+             setTimeout(() => {
+               this.lightMode = this.overrideAmbu + "_GREEN";
+               setIntersectionLights(this.id, this.lightMode);
+               this.transitioning = false;
+             }, 800);
+          }
+          return;
+        }
+
+        const elapsed = Date.now() - this.phaseStart;
+        if(elapsed < this.phaseDur) return;
+
+        const counts = { N:0, S:0, E:0, W:0 };
+        vehicles.forEach(v => {
+          if(v.endNodeId === this.id && v.isWaiting) {
+            const dir = getIncomingDir(v.startNodeId, v.endNodeId);
+            counts[dir]++;
+          }
+        });
+
+        const curDir = this.lightMode.charAt(0);
+        let bestDir = curDir;
+        let maxDensity = -1;
+
+        ["N","S","E","W"].forEach(d => {
+          let score = counts[d] || 0;
+          if (d === curDir) score *= 1.2; 
+          if (score > maxDensity) { maxDensity = score; bestDir = d; }
+        });
+
+        let calcDur = Math.max(3000, (counts[bestDir] || 0) * 1000);
+        calcDur = Math.min(calcDur, 15000);
+
+        if (bestDir !== curDir && maxDensity > 0) {
+          this.transitioning = true;
+          setIntersectionLights(this.id, curDir + "_ORANGE");
+          setTimeout(() => {
+            this.lightMode = bestDir + "_GREEN";
+            setIntersectionLights(this.id, this.lightMode);
+            this.phaseStart = Date.now();
+            this.phaseDur = calcDur;
+            this.transitioning = false;
+          }, 1200);
+        } else {
+          this.phaseStart = Date.now();
+          this.phaseDur = calcDur;
+        }
+      }
+    }
+    const trafficLights = {
+      N0: new Intersection("N0"), N1: new Intersection("N1"),
+      N2: new Intersection("N2"), N3: new Intersection("N3")
+    };
+
+    // ── VEHICULES ──
+    const vehicles = [];
+    let ambulanceActive = false;
+
+    function addLog(msg, cls=''){
+      const log=document.getElementById('ai-log');
+      const e=document.createElement('div');
+      e.className='log-entry'+(cls?' '+cls:'');
+      const t=new Date(); const ts=t.getHours().toString().padStart(2,'0')+':'+t.getMinutes().toString().padStart(2,'0')+':'+t.getSeconds().toString().padStart(2,'0');
+      e.textContent=ts+' '+msg;
+      log.prepend(e);
+      while(log.children.length>6) log.removeChild(log.lastChild);
+    }
+
+    class Vehicle {
+      constructor(isAmbu = false) {
+        this.isAmbu = isAmbu;
+        this.speed = 0;
+        this.maxSpeed = isAmbu ? 1.5 : (0.5 + Math.random()*0.3);
+        this.pos = new THREE.Vector3();
+        this.isWaiting = false;
+        
+        const color = isAmbu ? 0xffffff : [0xe53935, 0x1e88e2, 0xfdd835, 0x43a047, 0x8e24aa][Math.floor(Math.random()*5)];
+        const matBody = new THREE.MeshStandardMaterial({color: color, roughness: 0.3, metalness:0.3});
+        const matGlass = new THREE.MeshStandardMaterial({color: 0x111111, roughness: 0.1, metalness:0.8});
+        const matBlack = new THREE.MeshStandardMaterial({color: 0x111111});
+        const matSilver = new THREE.MeshStandardMaterial({color: 0xcccccc, metalness:0.8});
+        this.mesh = new THREE.Group();
+        
+        const type = isAmbu ? 1 : Math.floor(Math.random()*3);
+        let bW, bH, bD, tW, tH, tD, tZ;
+        if (type === 0) { // Berline
+          bW = 6.5; bH = 2.4; bD = 12.5; tW = 5.2; tH = 2.2; tD = 5.5; tZ = -0.5;
+        } else if (type === 1) { // SUV
+          bW = 7; bH = 3.2; bD = 13; tW = 6; tH = 2.6; tD = 7.5; tZ = 0;
+        } else { // Van
+          bW = 7.5; bH = 4.8; bD = 14; tW = 7.5; tH = 0; tD = 0; tZ = 0;
+        }
+
+        const bodyY = bH/2 + 1.2;
+        const body = new THREE.Mesh(new THREE.BoxGeometry(bW, bH, bD), matBody);
+        body.position.y = bodyY; body.castShadow = true; this.mesh.add(body);
+        
+        if (type !== 2) {
+          const topY = bodyY + bH/2 + tH/2;
+          const top = new THREE.Mesh(new THREE.BoxGeometry(tW, tH, tD), matBody);
+          top.position.set(0, topY, tZ); top.castShadow = true; this.mesh.add(top);
+          const fg = new THREE.Mesh(new THREE.BoxGeometry(tW - 0.4, tH - 0.4, tD + 0.2), matGlass);
+          fg.position.set(0, topY, tZ); this.mesh.add(fg);
+          const sg = new THREE.Mesh(new THREE.BoxGeometry(tW + 0.2, tH - 0.6, tD - 1.2), matGlass);
+          sg.position.set(0, topY, tZ); this.mesh.add(sg);
+        } else {
+          const fg = new THREE.Mesh(new THREE.BoxGeometry(bW - 0.6, 2.5, 0.5), matGlass);
+          fg.position.set(0, bodyY + 0.5, bD/2); this.mesh.add(fg);
+          const sg = new THREE.Mesh(new THREE.BoxGeometry(bW + 0.2, 2.5, 4), matGlass);
+          sg.position.set(0, bodyY + 0.5, bD/2 - 2.5); this.mesh.add(sg);
+        }
+
+        // Roues avec jantes
+        [-bW/2, bW/2].forEach(s => {
+          [-bD/2 + 2.5, bD/2 - 2.5].forEach(z => {
+            const w = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 1.0, 16), matBlack);
+            w.rotation.z = Math.PI/2; w.position.set(s + (s>0?0.2:-0.2), 1.4, z); w.castShadow = true; this.mesh.add(w);
+            const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 1.1, 8), matSilver);
+            rim.rotation.z = Math.PI/2; rim.position.set(s + (s>0?0.2:-0.2), 1.4, z); this.mesh.add(rim);
+          });
+        });
+
+        if (isAmbu) {
+           const stripe = new THREE.Mesh(new THREE.BoxGeometry(bW+0.1, 0.8, bD+0.1), new THREE.MeshStandardMaterial({color:0xff0000}));
+           stripe.position.set(0, bodyY, 0); this.mesh.add(stripe);
+           this.siren = new THREE.PointLight(0xff0000, 3, 50);
+           this.siren.position.set(0, bodyY + bH/2 + tH + 2, tZ); this.mesh.add(this.siren);
+        }
+        
+        scene.add(this.mesh);
+        this.spawn();
+      }
+
+      spawn() {
+        const exits = Object.keys(NODES).filter(k => NODES[k].isExit && !NODES[k].isHospital);
+        this.startNodeId = exits[Math.floor(Math.random() * exits.length)];
+        this.endNodeId = GRAPH[this.startNodeId][0]; 
+        
+        if (this.isAmbu) {
+           this.startNodeId = ["W0", "W2", "N_0", "S_2"][Math.floor(Math.random()*4)];
+           this.endNodeId = GRAPH[this.startNodeId][0];
+           this.path = this.computePath(this.startNodeId, "HOSP");
+           this.pathIndex = 1; 
+           this.endNodeId = this.path[this.pathIndex];
+        }
+
+        const sn = NODES[this.startNodeId];
+        const en = NODES[this.endNodeId];
+        
+        // Offset pour rouler à droite
+        const dirV = new THREE.Vector3(en.x - sn.x, 0, en.z - sn.z).normalize();
+        const right = new THREE.Vector3().crossVectors(dirV, new THREE.Vector3(0,1,0)).normalize().multiplyScalar(7.5);
+        
+        this.pos.set(sn.x + right.x, 0, sn.z + right.z);
+        this.mesh.position.copy(this.pos);
+        this.mesh.lookAt(en.x + right.x, 0, en.z + right.z);
+      }
+
+      computePath(start, goal) {
+        const queue = [[start]];
+        const visited = new Set([start]);
+        while(queue.length > 0) {
+          const path = queue.shift();
+          const curr = path[path.length-1];
+          if(curr === goal) return path;
+          for(let n of GRAPH[curr]) {
+            if(!visited.has(n)) {
+              visited.add(n);
+              queue.push([...path, n]);
+            }
+          }
+        }
+        return [start, goal];
+      }
+
+      update(allVehicles) {
+        const sn = NODES[this.startNodeId];
+        const en = NODES[this.endNodeId];
+        
+        const dirV = new THREE.Vector3(en.x - sn.x, 0, en.z - sn.z).normalize();
+        const right = new THREE.Vector3().crossVectors(dirV, new THREE.Vector3(0,1,0)).normalize().multiplyScalar(7.5);
+        const targetPos = new THREE.Vector3(en.x + right.x, 0, en.z + right.z);
+        
+        const distToTarget = this.pos.distanceTo(targetPos);
+        let shouldStop = false;
+        this.isWaiting = false;
+
+        // 1. Feu tricolore
+        if (distToTarget < 35 && !en.isExit) {
+           const intersection = trafficLights[this.endNodeId];
+           const incoming = getIncomingDir(this.startNodeId, this.endNodeId);
+           if (intersection && intersection.lightMode !== incoming + "_GREEN") {
+              shouldStop = true;
+              this.isWaiting = true;
+           }
+        }
+
+        // 2. Collision (véhicule devant)
+        for (let o of allVehicles) {
+          if (o === this) continue;
+          if (o.startNodeId === this.startNodeId && o.endNodeId === this.endNodeId) {
+             const oDist = o.pos.distanceTo(targetPos);
+             if (oDist < distToTarget && (distToTarget - oDist) < 22) { 
+               shouldStop = true;
+               this.isWaiting = true;
+             }
+          }
+        }
+
+        // 3. Onde Verte
+        if (this.isAmbu) {
+           shouldStop = false; 
+           for(let i = this.pathIndex; i < this.path.length; i++) {
+              const pNode = this.path[i];
+              if (!NODES[pNode].isExit) {
+                 const pPrev = this.path[i-1];
+                 const inc = getIncomingDir(pPrev, pNode);
+                 trafficLights[pNode].overrideAmbu = inc;
+              }
+           }
+           if (Date.now() % 300 < 150) this.siren.color.setHex(0xff0000);
+           else this.siren.color.setHex(0x0000ff);
+        }
+
+        if (!shouldStop) {
+          this.speed += 0.03;
+          if (this.speed > this.maxSpeed) this.speed = this.maxSpeed;
+        } else {
+          this.speed -= 0.1;
+          if (this.speed < 0) this.speed = 0;
+        }
+
+        this.pos.addScaledVector(dirV, this.speed);
+        this.mesh.position.copy(this.pos);
+        
+        if(this.speed > 0.01) {
+          const lookT = this.pos.clone().add(dirV);
+          this.mesh.lookAt(lookT);
+        }
+
+        // Arrivé
+        if (distToTarget < 3) {
+          if (en.isExit) {
+             if (this.isAmbu) {
+                scene.remove(this.mesh);
+                allVehicles.splice(allVehicles.indexOf(this), 1);
+                ambulanceActive = false;
+                document.getElementById('ambu-alert').style.display = 'none';
+                document.getElementById('btn-ambu').disabled = false;
+                Object.values(trafficLights).forEach(tl => tl.overrideAmbu = null);
+                addLog(`✅ Ambulance arrivée à l'hôpital. Corridor désactivé.`, 'ambu');
+             } else {
+                this.spawn();
+             }
+          } else {
+             this.startNodeId = this.endNodeId;
+             if (this.isAmbu) {
+                this.pathIndex++;
+                this.endNodeId = this.path[this.pathIndex];
+             } else {
+                const choices = GRAPH[this.startNodeId].filter(c => c !== sn.id);
+                this.endNodeId = choices[Math.floor(Math.random() * choices.length)];
+                if(this.endNodeId === "HOSP" && Math.random() > 0.1) {
+                   this.endNodeId = choices.find(c => c !== "HOSP") || choices[0];
+                }
+             }
+             const newSn = NODES[this.startNodeId];
+             const newEn = NODES[this.endNodeId];
+             const newDirV = new THREE.Vector3(newEn.x - newSn.x, 0, newEn.z - newSn.z).normalize();
+             const newRight = new THREE.Vector3().crossVectors(newDirV, new THREE.Vector3(0,1,0)).normalize().multiplyScalar(7.5);
+             this.pos.set(newSn.x + newRight.x, 0, newSn.z + newRight.z);
+             this.mesh.position.copy(this.pos);
+             this.mesh.lookAt(newEn.x + newRight.x, 0, newEn.z + newRight.z);
+          }
+        }
+      }
+    }
+
+    window.spawnAmbulance = function() {
+      if(!ambulanceActive) {
+        ambulanceActive = true;
+        document.getElementById('btn-ambu').disabled = true;
+        document.getElementById('ambu-alert').style.display = 'block';
+        vehicles.push(new Vehicle(true));
+        addLog('🚨 Onde Verte activée pour Ambulance.', 'ambu');
+      }
+    };
+
+    // Initialisation Traffic
+    addLog('Initialisation IA Ville...');
+    for(let i=0; i<40; i++) {
+      setTimeout(() => vehicles.push(new Vehicle()), i * 250);
+    }
+
+    let simStart = Date.now();
+    setInterval(() => {
+      const sec = Math.floor((Date.now()-simStart)/1000);
+      document.getElementById('m-uptime').textContent = String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
+    }, 1000);
+
+    // ── BOUCLE PRINCIPALE ──
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+
+      Object.values(trafficLights).forEach(tl => tl.update(vehicles));
+      vehicles.forEach(v => v.update(vehicles));
+
+      document.getElementById('m-cars').textContent = vehicles.length;
+      document.getElementById('m-ambu').textContent = ambulanceActive ? 1 : 0;
+      
+      const pill = document.getElementById('status-pill');
+      const stxt = document.getElementById('status-text');
+      if (ambulanceActive) {
+         pill.className = 'pill ambulance ml-auto';
+         stxt.textContent = 'URGENCE EN COURS';
+      } else {
+         pill.className = 'pill green ml-auto';
+         stxt.textContent = 'RÉSEAU OPÉRATIONNEL';
+      }
+
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.left = -dCam * (window.innerWidth / window.innerHeight);
+      camera.right = dCam * (window.innerWidth / window.innerHeight);
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

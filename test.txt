@@ -1,0 +1,178 @@
+# ╔══════════════════════════════════════════════════════════╗
+# ║   CAR DETECTION — NORMAL SPEED PLAYBACK                  ║
+# ╚══════════════════════════════════════════════════════════╝
+
+# ── CELL 1 : Imports ──────────────────────────────────────────────────────────
+import cv2
+import time
+import torch
+import threading
+import numpy as np
+from ultralytics import YOLO
+from IPython.display import display, clear_output, Image as IPImage
+
+
+# ── CELL 2 : Config ───────────────────────────────────────────────────────────
+MODEL_PATH = "vehicle_yolov8n_coco.pt"
+VIDEO_PATH = "test.mp4"
+
+CONF  = 0.4
+IOU   = 0.45
+IMGSZ = 320
+
+VEHICLE_CLASSES = [2, 3, 5, 7]
+CLASS_NAMES     = {2:"car", 3:"motorcycle", 5:"bus", 7:"truck"}
+COLORS          = {2:(0,200,255), 3:(0,255,100), 5:(255,130,0), 7:(180,0,255)}
+
+JPEG_QUALITY  = 75
+DISPLAY_WIDTH = 960
+SKIP          = 2
+
+# ── SPEED CONTROL ─────────────────────────────────────────────────────────────
+# Changement ici : 1.0 = Vitesse normale de la vidéo d'origine
+PLAYBACK_SPEED = 1.0
+
+# ── CELL 3 : Lecteur de flux vidéo adapté ─────────────────────────────────────
+class VideoStream:
+    def __init__(self, src):
+        self.cap = cv2.VideoCapture(src)
+        assert self.cap.isOpened(), f"❌ Cannot open: {src}"
+        self.running = True
+
+    def read(self):
+        if not self.running:
+            return False, None
+        ret, frame = self.cap.read()
+        if not ret:
+            self.running = False
+        return ret, frame
+
+    def stop(self):
+        self.running = False
+        self.cap.release()
+
+    @property
+    def total_frames(self):
+        return int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+
+    @property
+    def fps(self):
+        return self.cap.get(cv2.CAP_PROP_FPS) or 30
+
+print("✔ VideoStream ajusté pour fichier vidéo")
+
+# ── CELL 4 : Load model ───────────────────────────────────────────────────────
+device = "cuda" if torch.cuda.is_available() else "cpu"
+print(f"✔ Device : {device.upper()}")
+
+model = YOLO(MODEL_PATH)
+print(f"✔ Model  : {MODEL_PATH}")
+
+for _ in range(3):
+    dummy = np.zeros((IMGSZ, IMGSZ, 3), dtype=np.uint8)
+    model(dummy, imgsz=IMGSZ, verbose=False)
+print("✔ Model warmed up\n")
+
+# ── CELL 5 : Run ──────────────────────────────────────────────────────────────
+vs      = VideoStream(VIDEO_PATH)
+TOTAL   = vs.total_frames
+SRC_FPS = vs.fps
+
+# Temps théorique alloué par frame (ex: 1 / 30 = 33.3ms)
+FRAME_DURATION = 1.0 / (SRC_FPS * PLAYBACK_SPEED)   
+
+print(f"✔ Video       : {TOTAL} frames @ {SRC_FPS:.1f} FPS")
+print(f"✔ Playback    : {PLAYBACK_SPEED}x speed  ({SRC_FPS * PLAYBACK_SPEED:.1f} FPS target)")
+print(f"✔ Frame delay : {FRAME_DURATION*1000:.1f} ms per frame")
+print("  Kernel → Interrupt (■) to stop\n")
+
+frame_idx   = 0
+t_start     = time.time()
+fps_display = 0.0
+fps_timer   = time.time()
+last_boxes  = []
+
+try:
+    while vs.running:
+        frame_start = time.time()  # Début du chrono pour CETTE frame
+
+        ret, frame = vs.read()
+        if not ret:
+            break
+
+        frame_idx += 1
+        run_infer = (frame_idx % SKIP == 0)
+
+        # ── Inference ────────────────────────────────────────────────────────
+        if run_infer:
+            results    = model(frame,
+                               classes=VEHICLE_CLASSES,
+                               conf=CONF,
+                               iou=IOU,
+                               imgsz=IMGSZ,
+                               device=device,
+                               verbose=False)[0]
+            last_boxes = results.boxes
+
+        # ── Resize for display ────────────────────────────────────────────────
+        disp = frame
+        if DISPLAY_WIDTH and frame.shape[1] > DISPLAY_WIDTH:
+            scale = DISPLAY_WIDTH / frame.shape[1]
+            disp  = cv2.resize(frame, (DISPLAY_WIDTH, int(frame.shape[0] * scale)))
+        else:
+            scale = 1.0
+
+        # ── Draw boxes ────────────────────────────────────────────────────────
+        for box in last_boxes:
+            cls_id       = int(box.cls[0])
+            conf_score   = float(box.conf[0])
+            x1,y1,x2,y2 = (np.array(box.xyxy[0]) * scale).astype(int)
+            color        = COLORS.get(cls_id, (255,255,255))
+            label        = f"{CLASS_NAMES.get(cls_id,'v')} {conf_score:.2f}"
+
+            cv2.rectangle(disp, (x1,y1), (x2,y2), color, 2)
+            (tw,th),_ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 2)
+            cv2.rectangle(disp, (x1, y1-th-8), (x1+tw+4, y1), color, -1)
+            cv2.putText(disp, label, (x1+2, y1-4),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0,0,0), 2)
+
+        # ── Info bar ──────────────────────────────────────────────────────────
+        if frame_idx % 10 == 0:
+            fps_display = 10 / (time.time() - fps_timer + 1e-9)
+            fps_timer   = time.time()
+
+        n   = len(last_boxes)
+        pct = int(frame_idx / max(TOTAL, 1) * 100)
+        bar = (f"Frame {frame_idx}/{TOTAL} ({pct}%)   "
+               f"FPS {fps_display:.1f}/{SRC_FPS:.0f}   "
+               f"Speed {PLAYBACK_SPEED}x   "
+               f"Vehicles {n}   "
+               f"{'GPU' if device=='cuda' else 'CPU'}")
+        cv2.rectangle(disp, (0,0), (disp.shape[1], 32), (0,0,0), -1)
+        cv2.putText(disp, bar, (6, 22),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.58, (255,255,255), 2)
+
+        # ── Display ───────────────────────────────────────────────────────────
+        _, buf = cv2.imencode(".jpg", disp, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+        clear_output(wait=True)
+        display(IPImage(data=buf.tobytes()))
+
+        # ── Limiteur de vitesse intelligent ───────────────────────────────────
+        # Calcule le temps exact passé sur l'inférence et le rendu de cette frame
+        elapsed_this_frame = time.time() - frame_start
+        sleep_time = FRAME_DURATION - elapsed_this_frame
+        
+        # On ne dort que si le traitement a été plus rapide que la durée de la frame originale
+        if sleep_time > 0:
+            time.sleep(sleep_time)
+
+except KeyboardInterrupt:
+    print("⏹  Stopped.")
+
+finally:
+    vs.stop()
+    elapsed = time.time() - t_start
+    print(f"\n✔ Done")
+    print(f"  Frames shown    : {frame_idx}")
+    print(f"  Elapsed         : {elapsed:.1f}s")
+    print(f"  Avg display FPS : {frame_idx/elapsed:.1f}")

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Smart Traffic AI — v3 FIXED</title>
+
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+
+* { margin:0; padding:0; box-sizing:border-box; }
+body { overflow:hidden; background:#87ceeb; font-family:'DM Sans',sans-serif; }
+
+/* bouton mode */
+#btn-mode{
+  position:fixed;
+  bottom:120px;
+  right:20px;
+  z-index:999;
+  padding:10px 14px;
+  border:none;
+  border-radius:8px;
+  background:#111;
+  color:#fff;
+  font-family:'Space Mono';
+  cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+
+<div id="canvas-container"></div>
+<button id="btn-mode" onclick="toggleMode()">MODE: INTELLIGENT</button>
+
+<script type="module">
+import * as THREE from "https://unpkg.com/three@0.160.0/build/three.module.js";
+
+/* ─────────────────────────────
+   SCENE
+──────────────────────────── */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 1, 1000);
+camera.position.set(80,80,80);
+camera.lookAt(0,0,0);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+/* ─────────────────────────────
+   MODE
+──────────────────────────── */
+let simulationMode = "smart";
+let classicIndex = 0;
+
+const classicCycle = [
+  "N_GREEN","N_ORANGE",
+  "S_GREEN","S_ORANGE",
+  "E_GREEN","E_ORANGE",
+  "W_GREEN","W_ORANGE"
+];
+
+window.toggleMode = function(){
+  simulationMode = simulationMode === "smart" ? "classic" : "smart";
+  document.getElementById("btn-mode").innerText =
+    "MODE: " + (simulationMode==="smart"?"INTELLIGENT":"CLASSIQUE");
+};
+
+/* ─────────────────────────────
+   TRAFFIC STATE
+──────────────────────────── */
+let lightMode = "N_GREEN";
+let phaseStart = Date.now();
+let duration = 6000;
+
+let ambulanceActive = false;
+
+/* ─────────────────────────────
+   APPLY PHASE
+──────────────────────────── */
+function applyPhase(mode, dur){
+  lightMode = mode;
+  phaseStart = Date.now();
+  duration = dur;
+}
+
+/* ─────────────────────────────
+   VEHICLE CLASS (FIXED FULL)
+──────────────────────────── */
+class Vehicle{
+  constructor(dir, ambu=false){
+    this.dir = dir;
+    this.isAmbu = ambu;
+    this.speed = 0;
+    this.maxSpeed = ambu ? 1 : 0.5;
+    this.hasCrossed = false;
+
+    this.mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(4,2,8),
+      new THREE.MeshBasicMaterial({color: ambu?0xffffff:0xff4444})
+    );
+
+    const d=120;
+    if(dir==="N") this.mesh.position.set(0,0,d);
+    if(dir==="S") this.mesh.position.set(0,0,-d);
+    if(dir==="E") this.mesh.position.set(-d,0,0);
+    if(dir==="W") this.mesh.position.set(d,0,0);
+
+    scene.add(this.mesh);
+  }
+
+  update(vehicles){
+
+    let stop = false;
+    const dist = this.mesh.position.length();
+
+    /* 🚦 FEU FIX */
+    if(!this.isAmbu){
+      if(lightMode !== this.dir+"_GREEN") stop = true;
+    }
+
+    /* 🚗 CROSS FIX */
+    if(dist < 18) this.hasCrossed = true;
+
+    /* ❌ ANTI BLOCK AFTER INTERSECTION */
+    if(this.hasCrossed && dist > 150){
+      this.remove = true;
+    }
+
+    /* 🚗 COLLISION FIX (important) */
+    for(let v of vehicles){
+      if(v===this) continue;
+
+      const d = this.mesh.position.distanceTo(v.mesh.position);
+
+      if(d < 9 && !v.hasCrossed){
+        stop = true;
+      }
+    }
+
+    /* 🚗 SPEED */
+    if(stop) this.speed = Math.max(0, this.speed - 0.03);
+    else this.speed = Math.min(this.maxSpeed, this.speed + 0.02);
+
+    this.mesh.translateZ(this.speed);
+  }
+}
+
+/* ─────────────────────────────
+   VEHICLES SPAWN
+──────────────────────────── */
+const vehicles=[];
+
+setInterval(()=>{
+  const dirs=["N","S","E","W"];
+  vehicles.push(new Vehicle(dirs[Math.floor(Math.random()*4)]));
+},1200);
+
+/* ─────────────────────────────
+   AMBULANCE
+──────────────────────────── */
+window.spawnAmbulance = function(){
+  ambulanceActive = true;
+
+  const a = new Vehicle("N",true);
+  vehicles.push(a);
+
+  applyPhase("AMBULANCE_N", 99999);
+};
+
+/* ─────────────────────────────
+   SMART AI FIXED
+──────────────────────────── */
+function smartAI(){
+
+  if(ambulanceActive) return;
+
+  if(lightMode.endsWith("_GREEN")){
+    const elapsed = Date.now()-phaseStart;
+
+    if(elapsed > duration){
+
+      const dirs=["N","S","E","W"];
+
+      let best="N";
+      let bestScore=-1;
+
+      for(let d of dirs){
+        let score = vehicles.filter(v=>v.dir===d && !v.hasCrossed).length;
+        if(score>bestScore){
+          bestScore=score;
+          best=d;
+        }
+      }
+
+      applyPhase(best+"_GREEN",6000);
+    }
+  }
+}
+
+/* ─────────────────────────────
+   LOOP
+──────────────────────────── */
+function animate(){
+  requestAnimationFrame(animate);
+
+  /* CLASSIC MODE */
+  if(simulationMode==="classic" && Math.floor(performance.now()/16)%120===0){
+    const m = classicCycle[classicIndex++ % classicCycle.length];
+    applyPhase(m, m.includes("GREEN")?6000:1200);
+  }
+
+  smartAI();
+
+  for(let i=vehicles.length-1;i>=0;i--){
+    const v=vehicles[i];
+    v.update(vehicles);
+
+    if(v.remove){
+      scene.remove(v.mesh);
+      vehicles.splice(i,1);
+    }
+  }
+
+  renderer.render(scene,camera);
+}
+animate();
+
+/* ─────────────────────────────
+   RESIZE
+──────────────────────────── */
+addEventListener("resize",()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+});
+</script>
+
+</body>
+</html>

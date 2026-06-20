@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>Smart Traffic AI — v3 Adaptatif</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { overflow:hidden; background:#87ceeb; font-family:'DM Sans',sans-serif; color:#1a2035; }
+  #canvas-container { position:fixed; inset:0; }
+
+  /* ── HUD ── */
+  #header {
+    position:fixed; top:0; left:0; right:0; height:52px; z-index:20;
+    background:rgba(255,255,255,0.92);
+    border-bottom:1.5px solid rgba(30,80,200,0.12);
+    backdrop-filter:blur(10px);
+    display:flex; align-items:center; padding:0 24px; gap:18px;
+  }
+  .brand { font-family:'Space Mono',monospace; font-size:13px; font-weight:700; letter-spacing:.1em; color:#1a4acc; text-transform:uppercase; }
+  .brand span { color:#e53935; }
+  .divider { width:1px; height:24px; background:rgba(0,0,0,0.12); }
+  .hstat { display:flex; align-items:center; gap:6px; font-size:12px; color:#667; }
+  .hstat strong { font-family:'Space Mono',monospace; font-size:13px; color:#1a2035; }
+  .ml-auto { margin-left:auto; }
+
+  .pill {
+    display:flex; align-items:center; gap:7px;
+    padding:5px 12px; border-radius:20px;
+    font-size:11px; font-weight:600; letter-spacing:.06em;
+    font-family:'Space Mono',monospace; border:1.5px solid;
+  }
+  .pill.green  { background:rgba(0,180,100,.1); border-color:rgba(0,180,100,.4); color:#007a44; }
+  .pill.amber  { background:rgba(255,160,0,.1);  border-color:rgba(255,160,0,.4);  color:#b36200; }
+  .pill.red    { background:rgba(220,30,30,.1);  border-color:rgba(220,30,30,.4);  color:#b51a1a; }
+  .pill.ambulance { background:rgba(220,30,180,.12); border-color:rgba(220,30,180,.5); color:#9b0080; animation:ambFlash .5s ease-in-out infinite alternate; }
+  @keyframes ambFlash { from{opacity:1} to{opacity:.5} }
+  .pdot { width:8px; height:8px; border-radius:50%; background:currentColor; animation:pdotPulse 1.4s ease-in-out infinite; }
+  @keyframes pdotPulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.5;transform:scale(.7)} }
+
+  /* ── PANNEAU GAUCHE ── */
+  #panel-left {
+    position:fixed; top:64px; left:16px; width:220px; z-index:20;
+    display:flex; flex-direction:column; gap:10px;
+  }
+  .card {
+    background:rgba(255,255,255,0.91);
+    border:1px solid rgba(30,80,200,0.1);
+    border-radius:10px; backdrop-filter:blur(12px); padding:13px 15px;
+    box-shadow:0 2px 12px rgba(0,0,0,0.07);
+  }
+  .clabel {
+    font-size:10px; letter-spacing:.12em; text-transform:uppercase;
+    color:rgba(26,32,53,0.4); margin-bottom:10px; font-family:'Space Mono',monospace;
+  }
+
+  /* Axes trafic */
+  .axis-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .axis-row:last-child { margin-bottom:0; }
+  .axis-name { font-size:11px; color:#667; width:20px; font-family:'Space Mono',monospace; }
+  .density-bar { flex:1; height:10px; background:rgba(0,0,0,0.07); border-radius:5px; overflow:hidden; }
+  .density-fill { height:100%; border-radius:5px; transition:width .8s ease, background .4s; }
+  .axis-count { font-size:12px; font-family:'Space Mono',monospace; color:#1a2035; min-width:22px; text-align:right; }
+
+  /* Feux mini */
+  .lights-row { display:flex; gap:10px; }
+  .light-box { flex:1; background:rgba(0,0,0,0.05); border-radius:8px; padding:8px 10px; }
+  .lb-title { font-size:10px; color:#889; margin-bottom:6px; }
+  .bulbs { display:flex; gap:5px; }
+  .bulb { width:13px; height:13px; border-radius:50%; background:rgba(0,0,0,0.1); transition:background .3s,box-shadow .3s; }
+  .bulb.on-r { background:#e53935; box-shadow:0 0 7px #e5393588; }
+  .bulb.on-a { background:#ff9800; box-shadow:0 0 7px #ff980088; }
+  .bulb.on-g { background:#43a047; box-shadow:0 0 7px #43a04788; }
+
+  /* Phase timer */
+  .phase-row { display:flex; justify-content:space-between; font-size:11px; color:#889; margin-bottom:6px; }
+  .phase-row span:last-child { font-family:'Space Mono',monospace; color:#1a2035; }
+  .ptrack { height:5px; background:rgba(0,0,0,0.07); border-radius:3px; overflow:hidden; }
+  .pfill  { height:100%; border-radius:3px; transition:width .1s linear, background .3s; }
+
+  /* Stats */
+  .mrow { display:flex; justify-content:space-between; align-items:baseline; padding:5px 0; border-bottom:1px solid rgba(0,0,0,0.05); }
+  .mrow:last-child { border-bottom:none; }
+  .mname { font-size:12px; color:#667; }
+  .mval { font-family:'Space Mono',monospace; font-size:13px; color:#1a2035; }
+  .mval.blue  { color:#1a4acc; }
+  .mval.green { color:#007a44; }
+  .mval.red   { color:#c62828; }
+  .mval.ambu  { color:#9b0080; font-weight:700; }
+
+  /* ── PANNEAU DROIT ── */
+  #panel-right {
+    position:fixed; top:64px; right:16px; width:200px; z-index:20;
+    display:flex; flex-direction:column; gap:10px;
+  }
+
+  /* Log IA */
+  #ai-log { max-height:110px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
+  .log-entry {
+    font-size:11px; color:#445; padding:4px 7px;
+    background:rgba(26,74,204,0.06); border-radius:5px;
+    border-left:2px solid rgba(26,74,204,0.3);
+    font-family:'Space Mono',monospace;
+  }
+  .log-entry.ambu { border-left-color:#9b0080; background:rgba(155,0,128,0.06); color:#6a005a; }
+
+  /* Légende */
+  .vrow { display:flex; align-items:center; gap:8px; font-size:12px; color:#556; margin-bottom:5px; }
+  .vrow:last-child { margin-bottom:0; }
+  .vdot { width:22px; height:11px; border-radius:3px; flex-shrink:0; }
+
+  /* Boutons simulation */
+  #btn-mode {
+    width:100%; padding:9px; border:none; border-radius:8px;
+    background:linear-gradient(135deg,#1a4acc,#1e88e2);
+    color:#fff; font-family:'Space Mono',monospace; font-size:11px; font-weight:700;
+    letter-spacing:.07em; cursor:pointer; transition:opacity .2s, transform .1s;
+    pointer-events:auto; margin-bottom: 8px;
+  }
+  #btn-ambu {
+    width:100%; padding:9px; border:none; border-radius:8px;
+    background:linear-gradient(135deg,#9b0080,#c62828);
+    color:#fff; font-family:'Space Mono',monospace; font-size:11px; font-weight:700;
+    letter-spacing:.07em; cursor:pointer; transition:opacity .2s, transform .1s;
+    pointer-events:auto;
+  }
+  #btn-mode:hover, #btn-ambu:hover { opacity:.85; transform:scale(.98); }
+  #btn-ambu:disabled { background:#ccc; cursor:not-allowed; transform:none; opacity:1; }
+
+  #footer {
+    position:fixed; bottom:12px; left:50%; transform:translateX(-50%); z-index:20;
+    font-family:'Space Mono',monospace; font-size:10px; color:rgba(26,32,53,0.3);
+    letter-spacing:.1em; text-transform:uppercase; pointer-events:none;
+  }
+</style>
+</head>
+<body>
+<div id="canvas-container"></div>
+
+<div id="header">
+  <div class="brand">Smart<span>Traffic</span> AI</div>
+  <div class="divider"></div>
+  <div class="hstat">Carrefour <strong>A-07</strong></div>
+  <div class="hstat">Actifs <strong id="h-cars">0</strong></div>
+  <div class="hstat">Débit/min <strong id="h-throughput">0</strong></div>
+  <div class="hstat">Total <strong id="h-total">0</strong></div>
+  <div class="ml-auto">
+    <div class="pill green" id="status-pill">
+      <div class="pdot"></div>
+      <span id="status-text">AXE N-S ACTIF</span>
+    </div>
+  </div>
+</div>
+
+<div id="panel-left">
+  <div class="card">
+    <div class="clabel">Densité par axe</div>
+    <div class="axis-row">
+      <div class="axis-name">N</div><div class="density-bar"><div class="density-fill" id="bar-n" style="width:0%;background:#1a4acc"></div></div><div class="axis-count" id="cnt-n">0</div>
+    </div>
+    <div class="axis-row">
+      <div class="axis-name">S</div><div class="density-bar"><div class="density-fill" id="bar-s" style="width:0%;background:#e53935"></div></div><div class="axis-count" id="cnt-s">0</div>
+    </div>
+    <div class="axis-row">
+      <div class="axis-name">E</div><div class="density-bar"><div class="density-fill" id="bar-e" style="width:0%;background:#43a047"></div></div><div class="axis-count" id="cnt-e">0</div>
+    </div>
+    <div class="axis-row">
+      <div class="axis-name">O</div><div class="density-bar"><div class="density-fill" id="bar-w" style="width:0%;background:#fdd835"></div></div><div class="axis-count" id="cnt-w">0</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="clabel">Feux — État</div>
+    <div class="lights-row" style="flex-wrap:wrap;">
+      <div class="light-box" style="flex:1 1 40%; padding:6px 8px;">
+        <div class="lb-title">Entrée Nord</div>
+        <div class="bulbs"><div class="bulb" id="s-r"></div><div class="bulb" id="s-a"></div><div class="bulb" id="s-g"></div></div>
+      </div>
+      <div class="light-box" style="flex:1 1 40%; padding:6px 8px;">
+        <div class="lb-title">Entrée Sud</div>
+        <div class="bulbs"><div class="bulb" id="n-r"></div><div class="bulb" id="n-a"></div><div class="bulb" id="n-g"></div></div>
+      </div>
+      <div class="light-box" style="flex:1 1 40%; padding:6px 8px;">
+        <div class="lb-title">Entrée Est</div>
+        <div class="bulbs"><div class="bulb" id="w-r"></div><div class="bulb" id="w-a"></div><div class="bulb" id="w-g"></div></div>
+      </div>
+      <div class="light-box" style="flex:1 1 40%; padding:6px 8px;">
+        <div class="lb-title">Entrée Ouest</div>
+        <div class="bulbs"><div class="bulb" id="e-r"></div><div class="bulb" id="e-a"></div><div class="bulb" id="e-g"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="card-phase">
+    <div class="clabel">Phase active</div>
+    <div class="phase-row">
+      <span id="phase-name">VERT N-S</span>
+      <span id="phase-cd">–</span>
+    </div>
+    <div class="ptrack"><div class="pfill" id="pfill" style="width:100%;background:#43a047"></div></div>
+    <div style="margin-top:8px;font-size:10px;color:#889;font-family:'Space Mono',monospace;">
+      <span id="dur-label">Durée IA: </span><span id="phase-dur">4</span>s
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="clabel">Métriques</div>
+    <div class="mrow"><span class="mname">Att. moy.</span><span class="mval blue" id="m-wait">0s</span></div>
+    <div class="mrow"><span class="mname">File N/S</span><span class="mval" id="m-ns-q">0 / 0</span></div>
+    <div class="mrow"><span class="mname">File E/O</span><span class="mval" id="m-ew-q">0 / 0</span></div>
+    <div class="mrow"><span class="mname">Ambulances</span><span class="mval ambu" id="m-ambu">0</span></div>
+    <div class="mrow"><span class="mname">Uptime</span><span class="mval green" id="m-uptime">00:00</span></div>
+  </div>
+</div>
+
+<div id="panel-right">
+  <div class="card">
+    <div class="clabel">Log IA</div>
+    <div id="ai-log"></div>
+  </div>
+  <div class="card">
+    <div class="clabel">Légende</div>
+    <div class="vrow"><div class="vdot" style="background:#e53935"></div>Berline rouge</div>
+    <div class="vrow"><div class="vdot" style="background:#1e88e2"></div>Berline bleue</div>
+    <div class="vrow"><div class="vdot" style="background:#fdd835"></div>Taxi jaune</div>
+    <div class="vrow"><div class="vdot" style="background:#43a047"></div>Utilitaire vert</div>
+    <div class="vrow"><div class="vdot" style="background:#8e24aa"></div>SUV violet</div>
+    <div class="vrow"><div class="vdot" style="background:#ffffff;border:2px solid #c62828;"></div>🚑 Ambulance</div>
+  </div>
+  <div class="card" style="pointer-events:auto;">
+    <div class="clabel">Simulation</div>
+    <button id="btn-mode" onclick="window.toggleMode()">🔄 MODE: INTELLIGENT</button>
+    <button id="btn-ambu" onclick="spawnAmbulance()">🚑 Déclencher Ambulance</button>
+  </div>
+</div>
+
+<div id="footer">Smart Traffic AI v3 — Algorithme Adaptatif IA</div>
+
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ── SCÈNE ──
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0x87ceeb, 200, 350);
+
+const aspect = window.innerWidth/window.innerHeight;
+const d = 55;
+const camera = new THREE.OrthographicCamera(-d*aspect, d*aspect, d, -d, 1, 1000);
+camera.position.set(70, 70, 70);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+// ── LUMIÈRES JOUR ──
+const sun = new THREE.DirectionalLight(0xfff5e0, 2.0);
+sun.position.set(80, 150, 80);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048,2048);
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 500;
+sun.shadow.camera.left = sun.shadow.camera.bottom = -140;
+sun.shadow.camera.right = sun.shadow.camera.top = 140;
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0xd0e8ff, 1.0));
+scene.add(new THREE.HemisphereLight(0x87ceeb, 0x4a8520, 0.7));
+
+// ── MATÉRIAUX JOUR ──
+const M = {
+  asphalt:   new THREE.MeshStandardMaterial({color:0x3d3d3d, roughness:0.95}),
+  sidewalk:  new THREE.MeshStandardMaterial({color:0xc8c0a8, roughness:0.9}),
+  marking:   new THREE.MeshStandardMaterial({color:0xe8e8e0, roughness:0.8}),
+  grass:     new THREE.MeshStandardMaterial({color:0x4a8520, roughness:1.0}),
+  pole:      new THREE.MeshStandardMaterial({color:0x2a2a2a, roughness:0.6, metalness:0.4}),
+  lightBox:  new THREE.MeshStandardMaterial({color:0x111111, roughness:0.8}),
+  b1:        new THREE.MeshStandardMaterial({color:0xc8c0b0, roughness:0.7}),
+  b2:        new THREE.MeshStandardMaterial({color:0xb0bec5, roughness:0.6, metalness:0.1}),
+  b3:        new THREE.MeshStandardMaterial({color:0xe8dcc8, roughness:0.8}),
+  glass:     new THREE.MeshStandardMaterial({color:0x99bbdd, roughness:0.05, metalness:0.5, transparent:true, opacity:0.7}),
+};
+
+// ── SOL ──
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(600,600), M.grass);
+ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; scene.add(ground);
+
+// Routes
+const rv = new THREE.Mesh(new THREE.PlaneGeometry(24,500), M.asphalt);
+rv.rotation.x=-Math.PI/2; rv.position.y=0.04; rv.receiveShadow=true; scene.add(rv);
+const rh = new THREE.Mesh(new THREE.PlaneGeometry(500,24), M.asphalt);
+rh.rotation.x=-Math.PI/2; rh.position.y=0.04; rh.receiveShadow=true; scene.add(rh);
+
+// Trottoirs
+[true,false].forEach(vert => {
+  [-13,13].forEach(off => {
+    const tw = new THREE.Mesh(new THREE.PlaneGeometry(vert?6:500, vert?500:6), M.sidewalk);
+    tw.rotation.x=-Math.PI/2; tw.position.y=0.03;
+    tw.position.set(vert?off:0, 0.03, vert?0:off);
+    tw.receiveShadow=true; scene.add(tw);
+  });
+});
+
+// Marquages
+for(let i=-10;i<=10;i+=3){
+  const lv=new THREE.Mesh(new THREE.PlaneGeometry(0.5,5),M.marking); lv.rotation.x=-Math.PI/2; lv.position.set(0,0.06,i*7); scene.add(lv);
+  const lh=new THREE.Mesh(new THREE.PlaneGeometry(5,0.5),M.marking); lh.rotation.x=-Math.PI/2; lh.position.set(i*7,0.06,0); scene.add(lh);
+}
+// Passages piétons
+for(let i=-3;i<=3;i++){
+  [-30,30].forEach(o=>{
+    const z=new THREE.Mesh(new THREE.PlaneGeometry(24,1.5),M.marking); z.rotation.x=-Math.PI/2; z.position.set(0,0.06,o+i*3.2); scene.add(z);
+    const zh=new THREE.Mesh(new THREE.PlaneGeometry(1.5,24),M.marking); zh.rotation.x=-Math.PI/2; zh.position.set(o+i*3.2,0.06,0); scene.add(zh);
+  });
+}
+
+// ── BÂTIMENTS ──
+function makeBuilding(x,z,w,h,dep,mat){
+  const g=new THREE.Group();
+  const body=new THREE.Mesh(new THREE.BoxGeometry(w,h,dep),mat);
+  body.position.y=h/2; body.castShadow=true; body.receiveShadow=true; g.add(body);
+  const cols=Math.max(2,Math.floor(w/3)), rows=Math.max(2,Math.floor(h/5));
+  for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+    const win=new THREE.Mesh(new THREE.PlaneGeometry(1,1.3),M.glass);
+    win.position.set(-w/2+1.5+c*(w-2)/(cols-1||1), h*0.2+r*(h*0.55/(rows-1||1)), dep/2+0.05);
+    g.add(win);
+    const winB=win.clone(); winB.position.z=-dep/2-0.05; winB.rotation.y=Math.PI; g.add(winB);
+  }
+  if(h>20){
+    const ant=new THREE.Mesh(new THREE.CylinderGeometry(.2,.2,6,6),M.pole); ant.position.y=h+3; g.add(ant);
+  }
+  g.position.set(x,0,z); scene.add(g);
+}
+makeBuilding(-48,-50,16,32,16,M.b1); makeBuilding(-30,-68,11,20,12,M.b2); makeBuilding(-68,-36,10,16,14,M.b3);
+makeBuilding(-56,-76,13,26,10,M.b1);
+makeBuilding( 50,-50,15,38,16,M.b2); makeBuilding( 32,-66,10,14,11,M.b3); makeBuilding( 66,-38,11,22,15,M.b1);
+makeBuilding( 55,-74, 9,12,10,M.b2);
+makeBuilding(-46, 52,13,28,15,M.b3); makeBuilding(-66, 36,10,18,12,M.b1); makeBuilding(-34, 68,12,24,13,M.b2);
+makeBuilding(-60, 64,15,36,15,M.b1);
+makeBuilding( 50, 48,17,30,17,M.b2); makeBuilding( 68, 34,10,14,10,M.b3); makeBuilding( 36, 66,13,26,13,M.b1);
+makeBuilding( 63, 66,11,20,11,M.b2);
+
+// ── ARBRES ──
+function makeTree(x,z,h=5){
+  const g=new THREE.Group();
+  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.3,.4,h*.4,8),new THREE.MeshStandardMaterial({color:0x4a2e0a,roughness:1}));
+  trunk.position.y=h*.2; g.add(trunk);
+  const top=new THREE.Mesh(new THREE.ConeGeometry(h*.42,h*.7,8),new THREE.MeshStandardMaterial({color:0x2d6a1a,roughness:1}));
+  top.position.y=h*.7; g.add(top);
+  g.position.set(x,0,z); scene.add(g);
+}
+[-42,-22,22,42].forEach(p=>{
+  makeTree(15,p,6); makeTree(-15,p,5); makeTree(p,15,6); makeTree(p,-15,5);
+});
+// Buissons coins
+[[-20,-20],[20,-20],[-20,20],[20,20]].forEach(([x,z])=>{
+  const bush=new THREE.Mesh(new THREE.SphereGeometry(2.5,8,8),new THREE.MeshStandardMaterial({color:0x3a7a18,roughness:1}));
+  bush.position.set(x,.8,z); scene.add(bush);
+});
+
+// ── LAMPADAIRES (jour — éteints) ──
+function makeLamp(x,z){
+  const g=new THREE.Group();
+  const pole=new THREE.Mesh(new THREE.CylinderGeometry(.3,.4,14,8),M.pole); pole.position.y=7; g.add(pole);
+  const arm=new THREE.Mesh(new THREE.BoxGeometry(4,.4,.4),M.pole); arm.position.set(2,14,0); g.add(arm);
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.7,8,8),new THREE.MeshStandardMaterial({color:0xddddaa,roughness:.3}));
+  head.position.set(4,14,0); g.add(head);
+  g.position.set(x,0,z); scene.add(g);
+}
+[[-18,-36],[18,-36],[-36,-18],[36,-18],[-18,36],[18,36],[-36,18],[36,18]].forEach(([x,z])=>makeLamp(x,z));
+
+// ── FEUX TRICOLORES ──
+const tfBulbs = {N:[], S:[], E:[], W:[]};
+
+function makeTrafficLight(x,z,rotY,axis){
+  const g=new THREE.Group();
+  const pole=new THREE.Mesh(new THREE.BoxGeometry(1.2,20,1.2),M.pole); pole.position.y=10; pole.castShadow=true; g.add(pole);
+  const box=new THREE.Mesh(new THREE.BoxGeometry(4.5,12,3),M.lightBox); box.position.y=16; g.add(box);
+  const bulbs=[];
+  [[0,20,1.6],[0,16,1.6],[0,12,1.6]].forEach(([bx,by,bz])=>{
+    const mat=new THREE.MeshBasicMaterial({color:0x111111});
+    const b=new THREE.Mesh(new THREE.SphereGeometry(1.2,16,16),mat); b.position.set(bx,by,bz); g.add(b); bulbs.push(b);
+  });
+  const h2=new THREE.Mesh(new THREE.BoxGeometry(3,11,.5),M.lightBox); h2.position.set(0,16,2.3); g.add(h2);
+  g.position.set(x,0,z); g.rotation.y=rotY; scene.add(g);
+  tfBulbs[axis].push(bulbs);
+}
+makeTrafficLight(-16,-16, 0,        "S");
+makeTrafficLight( 16, 16, Math.PI,  "N");
+makeTrafficLight(-16, 16, Math.PI/2,"E");
+makeTrafficLight( 16,-16,-Math.PI/2,"W");
+
+const BULB_COLORS = [0xff2222, 0xff9900, 0x00ee44];
+function setAxisState(axis, state){ // 'red'|'amber'|'green'
+  const idx = state==='red'?0:state==='amber'?1:2;
+  tfBulbs[axis].forEach(bulbs=>bulbs.forEach((b,i)=>{
+    b.material.color.setHex(i===idx ? BULB_COLORS[i] : 0x111111);
+  }));
+}
+
+// HUD bulbes
+function setHB(id, on){
+  const el=document.getElementById(id); if(!el) return;
+  el.className='bulb';
+  if(on){ if(id.endsWith('-r')) el.classList.add('on-r'); else if(id.endsWith('-a')) el.classList.add('on-a'); else el.classList.add('on-g'); }
+}
+function updateHudLights(lightMode){
+  ["N","S","E","W"].forEach(d => {
+    const isG = lightMode === d + "_GREEN";
+    const isA = lightMode === d + "_ORANGE";
+    const isAmbu = lightMode.startsWith("AMBULANCE_") && lightMode.endsWith(d);
+    
+    // For ambulance, others are red.
+    const isRed = !isG && !isA && !isAmbu;
+    
+    const dLower = d.toLowerCase();
+    setHB(dLower+"-r", isRed);
+    setHB(dLower+"-a", isA);
+    setHB(dLower+"-g", isG || isAmbu);
+  });
+}
+
+// ── ALGO IA ADAPTATIF ──────────────────────────────────
+
+let lightMode = "NS_GREEN";
+let phaseStart = Date.now();
+let currentPhaseDur = 4000;
+let transitioning = false;
+let ambulanceActive = false;
+let ambulanceCount = 0;
+let totalPassed = 0;
+let throughputCount = 0;
+let simStart = Date.now();
+let waitTotal = 0;
+let waitSamples = 0;
+
+let simulationMode = "smart";
+let classicIndex = 0;
+const classicCycle = [
+  "N_GREEN", "N_ORANGE",
+  "S_GREEN", "S_ORANGE",
+  "E_GREEN", "E_ORANGE",
+  "W_GREEN", "W_ORANGE"
+];
+
+window.toggleMode = function(){
+  simulationMode = simulationMode === "smart" ? "classic" : "smart";
+  const btn = document.getElementById("btn-mode");
+  if(btn) {
+    btn.innerText = "🔄 MODE: " + (simulationMode==="smart"?"INTELLIGENT":"CLASSIQUE");
+    btn.style.background = simulationMode==="smart" ? "linear-gradient(135deg,#1a4acc,#1e88e2)" : "linear-gradient(135deg,#e53935,#c62828)";
+  }
+  addLog('Mode changé: ' + simulationMode.toUpperCase());
+  
+  const cardPhase = document.getElementById("card-phase");
+  if(cardPhase) cardPhase.style.display = "block";
+  if(simulationMode === "classic") {
+    classicIndex = 0;
+    applyPhase("N_GREEN", 6000, vehicles);
+    document.getElementById('phase-dur').textContent = "6";
+    document.getElementById('dur-label').textContent = "Durée Fixe: ";
+  } else {
+    applyPhase("N_GREEN", 2000, vehicles); // Relancer IA basé sur la densité
+    document.getElementById('phase-dur').textContent = "2";
+    document.getElementById('dur-label').textContent = "Durée IA: ";
+  }
+};
+
+// Calcul de densité pour IA
+function getDensityCounts(vehicles){
+  const counts = { N: 0, S: 0, E: 0, W: 0 };
+  vehicles.forEach(v => {
+    if(!v.hasCrossed) counts[v.dir]++;
+  });
+  return counts;
+}
+
+function addLog(msg, cls=''){
+  const log=document.getElementById('ai-log');
+  const e=document.createElement('div');
+  e.className='log-entry'+(cls?' '+cls:'');
+  const t=new Date(); const ts=t.getHours().toString().padStart(2,'0')+':'+t.getMinutes().toString().padStart(2,'0')+':'+t.getSeconds().toString().padStart(2,'0');
+  e.textContent=ts+' '+msg;
+  log.prepend(e);
+  while(log.children.length>8) log.removeChild(log.lastChild);
+}
+
+function applyPhase(mode, dur, vehicles){
+  lightMode=mode; phaseStart=Date.now(); currentPhaseDur=dur; transitioning=false;
+  const pill=document.getElementById('status-pill');
+  const stxt=document.getElementById('status-text');
+
+  if(mode.startsWith("AMBULANCE_")){
+    const dir = mode.split("_")[1];
+    const dirName = {"N":"NORD","S":"SUD","E":"EST","W":"OUEST"}[dir];
+    ["N","S","E","W"].forEach(d => setAxisState(d, d===dir ? "green" : "red"));
+    pill.className='pill ambulance'; stxt.textContent='CORRIDOR '+dirName;
+    addLog(`🚑 CORRIDOR VERT ${dirName}!`, 'ambu');
+  } else if(mode.endsWith("_GREEN")){
+    const dir = mode.charAt(0);
+    const dirName = {"N":"NORD","S":"SUD","E":"EST","W":"OUEST"}[dir];
+    ["N","S","E","W"].forEach(d => setAxisState(d, d===dir ? "green" : "red"));
+    pill.className='pill green'; stxt.textContent='ENTRÉE '+dirName;
+  } else if(mode.endsWith("_ORANGE")){
+    const dir = mode.charAt(0);
+    const dirName = {"N":"NORD","S":"SUD","E":"EST","W":"OUEST"}[dir];
+    ["N","S","E","W"].forEach(d => setAxisState(d, d===dir ? "amber" : "red"));
+    pill.className='pill amber'; stxt.textContent='TRANSITION '+dirName;
+  }
+  updateHudLights(mode);
+}
+
+function aiDecide(vehicles){
+  if(ambulanceActive) return;
+  if(transitioning) return;
+
+  if(lightMode.endsWith("_GREEN")){
+    const elapsed = Date.now() - phaseStart;
+    // Vérifier si le temps alloué (qui est calculé) est écoulé
+    if(elapsed < currentPhaseDur) return;
+    
+    const counts = getDensityCounts(vehicles);
+    const curDir = lightMode.charAt(0);
+    let bestDir = "N";
+    let maxDensity = -1;
+
+    for(let d of ["N","S","E","W"]) {
+        let dScore = counts[d];
+        if (d === curDir) dScore *= 1.1; // Bonus pour rester sur la même file en cas d'égalité
+        if(dScore > maxDensity) { 
+            maxDensity = dScore; 
+            bestDir = d; 
+        }
+    }
+
+    // 1 voiture = 1 seconde
+    const realDensity = counts[bestDir] || 0;
+    let calcDur = Math.max(2000, realDensity * 1000); // 2s minimum (pour l'animation), sinon 1s/voiture
+    
+    if(bestDir !== curDir) {
+      transitioning=true;
+      applyPhase(curDir + "_ORANGE", 1200, vehicles);
+      
+      setTimeout(()=>{
+        addLog(`IA→ Entrée ${bestDir} (${calcDur/1000}s, file:${realDensity})`);
+        document.getElementById('phase-dur').textContent = (calcDur/1000).toFixed(0);
+        applyPhase(bestDir + "_GREEN", calcDur, vehicles);
+      }, 1200);
+    } else {
+      // S'il reste le meilleur, on relance juste son timer pour le nouveau calcul
+      addLog(`IA→ Prolonge ${bestDir} (${calcDur/1000}s, file:${realDensity})`);
+      document.getElementById('phase-dur').textContent = (calcDur/1000).toFixed(0);
+      applyPhase(bestDir + "_GREEN", calcDur, vehicles);
+    }
+  }
+}
+
+class Vehicle {
+  constructor(dir, isAmbu=false){
+    this.dir=dir;
+    this.isAmbu=isAmbu;
+    this.speed=0;
+    this.maxSpeed=isAmbu ? 0.9 : (0.42+Math.random()*0.22);
+    this.waitTime=0;
+    this.hasCrossed=false; // a-t-il dépassé le feu ?
+    this.turning=false;
+    this.intent = isAmbu ? "straight" : ["straight","straight","left","right"][Math.floor(Math.random()*4)];
+
+    const color = isAmbu ? 0xffffff : [0xe53935, 0x1e88e2, 0xfdd835, 0x43a047, 0x8e24aa][Math.floor(Math.random()*5)];
+    const matBody = new THREE.MeshStandardMaterial({color: color, roughness: 0.3, metalness: 0.3});
+    const matGlass = new THREE.MeshStandardMaterial({color: 0x111111, roughness: 0.1, metalness: 0.8});
+    const matBlack = new THREE.MeshStandardMaterial({color: 0x111111, roughness: 0.8});
+    const matSilver = new THREE.MeshStandardMaterial({color: 0xcccccc, roughness: 0.4, metalness: 0.8});
+
+    this.mesh = new THREE.Group();
+
+    // Type: 0 = Berline, 1 = SUV, 2 = Van/Camionnette
+    const type = isAmbu ? 1 : Math.floor(Math.random()*3);
+
+    let bWidth, bHeight, bDepth, tWidth, tHeight, tDepth, tZ;
+    if (type === 0) { // Berline
+      bWidth = 6.5; bHeight = 2.4; bDepth = 12.5;
+      tWidth = 5.2; tHeight = 2.2; tDepth = 5.5; tZ = -0.5;
+    } else if (type === 1) { // SUV
+      bWidth = 7; bHeight = 3.2; bDepth = 13;
+      tWidth = 6; tHeight = 2.6; tDepth = 7.5; tZ = 0;
+    } else { // Van
+      bWidth = 7.5; bHeight = 4.8; bDepth = 14;
+      tWidth = 7.5; tHeight = 0; tDepth = 0; tZ = 0;
+    }
+
+    // Bas de caisse
+    const bodyY = bHeight/2 + 1.2;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(bWidth, bHeight, bDepth), matBody);
+    body.position.y = bodyY; 
+    body.castShadow = true;
+    this.mesh.add(body);
+
+    if (type !== 2) {
+      // Habitacle (Toit)
+      const topY = bodyY + bHeight/2 + tHeight/2;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(tWidth, tHeight, tDepth), matBody);
+      top.position.set(0, topY, tZ);
+      top.castShadow = true;
+      this.mesh.add(top);
+
+      // Pare-brise & Vitre arrière (Box dépassant un peu)
+      const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(tWidth - 0.4, tHeight - 0.4, tDepth + 0.2), matGlass);
+      frontGlass.position.set(0, topY, tZ);
+      this.mesh.add(frontGlass);
+
+      // Vitres latérales
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(tWidth + 0.2, tHeight - 0.6, tDepth - 1.2), matGlass);
+      sideGlass.position.set(0, topY, tZ);
+      this.mesh.add(sideGlass);
+    } else { // Van (Pas de toit séparé)
+      const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(bWidth - 0.6, 2.5, 0.5), matGlass);
+      frontGlass.position.set(0, bodyY + 0.5, bDepth/2);
+      this.mesh.add(frontGlass);
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(bWidth + 0.2, 2.5, 4), matGlass);
+      sideGlass.position.set(0, bodyY + 0.5, bDepth/2 - 2.5);
+      this.mesh.add(sideGlass);
+    }
+
+    // Grille avant
+    const grill = new THREE.Mesh(new THREE.BoxGeometry(bWidth - 2, 1.2, 0.4), matBlack);
+    grill.position.set(0, bodyY - bHeight/2 + 0.8, bDepth/2);
+    this.mesh.add(grill);
+
+    // Phares (avant)
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.4), new THREE.MeshStandardMaterial({color:0xffffff, emissive:0xffffcc, emissiveIntensity:1.5}));
+    hl.position.set(-bWidth/2 + 1.2, bodyY - bHeight/2 + 0.8, bDepth/2);
+    const hr = hl.clone(); hr.position.x = bWidth/2 - 1.2;
+    this.mesh.add(hl, hr);
+
+    // Feux arrières
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.4), new THREE.MeshStandardMaterial({color:0xff2200, emissive:0xff0000, emissiveIntensity:0.8}));
+    tl.position.set(-bWidth/2 + 1.2, bodyY - bHeight/2 + 0.8, -bDepth/2);
+    const tr = tl.clone(); tr.position.x = bWidth/2 - 1.2;
+    this.mesh.add(tl, tr);
+
+    // Roues avec jantes
+    [-bWidth/2, bWidth/2].forEach(s => {
+      [-bDepth/2 + 2.5, bDepth/2 - 2.5].forEach(z => {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 1.0, 16), matBlack);
+        w.rotation.z = Math.PI/2; 
+        w.position.set(s + (s>0?0.2:-0.2), 1.4, z);
+        w.castShadow = true;
+        this.mesh.add(w);
+        const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 1.1, 8), matSilver);
+        rim.rotation.z = Math.PI/2;
+        rim.position.set(s + (s>0?0.2:-0.2), 1.4, z);
+        this.mesh.add(rim);
+      });
+    });
+
+    if(isAmbu){
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(bWidth + 0.1, 0.8, bDepth + 0.1), new THREE.MeshStandardMaterial({color:0xff2200, emissive:0xff0000, emissiveIntensity:0.5}));
+      stripe.position.set(0, bodyY, 0);
+      this.mesh.add(stripe);
+
+      const gyroBase = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.4, 1.5), matBlack);
+      gyroBase.position.set(0, bodyY + bHeight/2 + tHeight + 0.2, tZ);
+      this.mesh.add(gyroBase);
+
+      const gyroRed = new THREE.Mesh(new THREE.BoxGeometry(1, 0.6, 1), new THREE.MeshStandardMaterial({color:0xff0000, emissive:0xff0000, emissiveIntensity:1}));
+      gyroRed.position.set(-0.7, bodyY + bHeight/2 + tHeight + 0.5, tZ);
+      this.mesh.add(gyroRed);
+      
+      const gyroBlue = new THREE.Mesh(new THREE.BoxGeometry(1, 0.6, 1), new THREE.MeshStandardMaterial({color:0x0000ff, emissive:0x0000ff, emissiveIntensity:1}));
+      gyroBlue.position.set(0.7, bodyY + bHeight/2 + tHeight + 0.5, tZ);
+      this.mesh.add(gyroBlue);
+
+      this.sirenLight = new THREE.PointLight(0xff0066, 3, 20);
+      this.sirenLight.position.set(0, bodyY + bHeight/2 + tHeight + 2, tZ);
+      this.mesh.add(this.sirenLight);
+    }
+
+    const s=198;
+    if(dir==="S"){ this.mesh.position.set(-7.5,0,-s); this.mesh.rotation.y=0; }
+    if(dir==="N"){ this.mesh.position.set( 7.5,0, s); this.mesh.rotation.y=Math.PI; }
+    if(dir==="E"){ this.mesh.position.set(-s,0, 7.5); this.mesh.rotation.y=Math.PI/2; }
+    if(dir==="W"){ this.mesh.position.set( s,0,-7.5); this.mesh.rotation.y=-Math.PI/2; }
+    scene.add(this.mesh);
+  }
+
+  update(vehicles){
+    let stop=false;
+    const pos=this.mesh.position;
+    const dist=pos.length();
+
+    // ── LOGIQUE PASSAGE FEU ──
+    if(!this.hasCrossed){
+      if(dist < 22) this.hasCrossed = true;
+      else {
+        const isRed = this.isAmbu ? false : (lightMode !== this.dir + "_GREEN" && lightMode !== "AMBULANCE_" + this.dir);
+        if(isRed && dist > 24 && dist < 54) stop=true;
+      }
+    }
+
+    // ── VIRAGE ──
+    if(this.hasCrossed && !this.turning && this.intent !== "straight") {
+       let distToCenter = 0;
+       if(this.dir === "S") distToCenter = -pos.z;
+       if(this.dir === "N") distToCenter = pos.z;
+       if(this.dir === "E") distToCenter = -pos.x;
+       if(this.dir === "W") distToCenter = pos.x;
+       
+       if(distToCenter <= 11) {
+           this.turning = true;
+           this.turnAngle = 0;
+           this.turnRadius = this.intent === "right" ? 5.5 : 16.5;
+           this.turnSign = this.intent === "right" ? -1 : 1;
+       }
+    }
+
+    // ── SUIVI DE FILE (évitement collision) ──
+    vehicles.forEach(o => {
+  if (o === this) return;
+
+  // Ignore collision dans le centre du carrefour
+  const inIntersection =
+    Math.abs(this.mesh.position.x) < 20 &&
+    Math.abs(this.mesh.position.z) < 20;
+
+  if (inIntersection) return;
+
+  const d2 = this.mesh.position.distanceTo(o.mesh.position);
+
+  if (d2 < 22) { // Augmentation de l'espace (22 au lieu de 14)
+    const fwd = new THREE.Vector3(0,0,1)
+      .applyQuaternion(this.mesh.quaternion);
+
+    const toO = o.mesh.position
+      .clone()
+      .sub(this.mesh.position)
+      .normalize();
+
+    // voiture devant seulement
+    if (fwd.dot(toO) > 0.9) {
+      stop = true;
+    }
+  }
+});
+
+    if(stop){ this.speed=Math.max(0,this.speed-.04); this.waitTime+=1/60; }
+    else { this.speed=Math.min(this.maxSpeed,this.speed+.03); }
+
+    // ── DEPLACEMENT & ROTATION ──
+    if(this.turning && this.speed > 0) {
+       let dTheta = this.speed / this.turnRadius;
+       this.turnAngle += dTheta;
+       if(this.turnAngle >= Math.PI / 2) {
+           dTheta -= (this.turnAngle - Math.PI / 2);
+           this.turning = false;
+           this.intent = "straight";
+           this.mesh.rotation.y = Math.round(this.mesh.rotation.y / (Math.PI/2)) * (Math.PI/2);
+           
+           // Mise à jour de la nouvelle direction après le virage
+           const rights = {S:'W', W:'N', N:'E', E:'S'};
+           const lefts  = {S:'E', E:'N', N:'W', W:'S'};
+           if(this.turnSign === -1) this.dir = rights[this.dir];
+           else this.dir = lefts[this.dir];
+       }
+       this.mesh.rotateY(this.turnSign * dTheta);
+    }
+    
+    this.mesh.translateZ(this.speed);
+
+    // Sirène ambulance clignotante
+    if(this.sirenLight) this.sirenLight.intensity = 2+2*Math.sin(Date.now()*0.015);
+  }
+}
+
+// ── SIMULATION ──
+const vehicles=[];
+let frame=0;
+
+// Spawn régulier
+setInterval(()=>{
+  if(vehicles.length<30){
+    vehicles.push(new Vehicle(["N","S","E","W"][Math.floor(Math.random()*4)]));
+  }
+},1500);
+
+// Débit compteur
+setInterval(()=>{
+  document.getElementById('h-throughput').textContent=throughputCount*2;
+  throughputCount=0;
+  const bars=document.querySelectorAll('.density-fill');
+},5000);
+
+// Uptime
+setInterval(()=>{
+  const sec=Math.floor((Date.now()-simStart)/1000);
+  document.getElementById('m-uptime').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
+},1000);
+
+// ── AMBULANCE ──
+window.spawnAmbulance = function(){
+  const btn=document.getElementById('btn-ambu');
+  btn.disabled=true;
+  ambulanceActive=true;
+  ambulanceCount++;
+  document.getElementById('m-ambu').textContent=ambulanceCount;
+  addLog('🚑 Ambulance détectée par IA!','ambu');
+
+  const dir=["N","S","E","W"][Math.floor(Math.random()*4)];
+  const ambu=new Vehicle(dir,true);
+  vehicles.push(ambu);
+
+  // Corridor vert immédiat pour l'axe de l'ambulance
+  ["N","S","E","W"].forEach(d => setAxisState(d, "red"));
+  setTimeout(()=>{
+    applyPhase("AMBULANCE_"+dir, 99999, vehicles);
+  },600);
+
+  // Fin corridor quand ambulance disparaît
+  const checkAmbu=setInterval(()=>{
+    if(!vehicles.includes(ambu)){
+      clearInterval(checkAmbu);
+      ambulanceActive=false;
+      addLog('✅ Corridor fermé, reprise ' + (simulationMode==="smart"?"IA":"CLASSIQUE"));
+      if(simulationMode === "smart") {
+        const counts = getDensityCounts(vehicles);
+        let bestDir="N", maxDensity=-1;
+        for(let d of ["N","S","E","W"]) if(counts[d]>maxDensity){maxDensity=counts[d]; bestDir=d;}
+        
+        const realDensity = counts[bestDir] || 0;
+        let calcDur = Math.max(2000, realDensity * 1000);
+        document.getElementById('phase-dur').textContent = (calcDur/1000).toFixed(0);
+        applyPhase(bestDir+"_GREEN", calcDur, vehicles);
+      } else {
+        const nextMode = classicCycle[classicIndex % classicCycle.length];
+        const dur = nextMode.includes("GREEN") ? 6000 : 1200;
+        applyPhase(nextMode, dur, vehicles);
+        document.getElementById('phase-dur').textContent=(dur/1000).toFixed(0);
+      }
+      btn.disabled=false;
+    }
+  },500);
+};
+
+// Init
+applyPhase("S_GREEN",2000,vehicles);
+addLog('IA initialisée (1s par voiture)');
+
+// ── BOUCLE ──
+function animate(){
+  requestAnimationFrame(animate);
+  frame++;
+
+  // IA décision ou Cycle Classique
+  if(simulationMode === "smart") {
+    if(frame%30===0) aiDecide(vehicles);
+  } else {
+    if(!ambulanceActive) {
+      const elapsed = Date.now() - phaseStart;
+      if(elapsed >= currentPhaseDur) {
+        classicIndex++;
+        const nextMode = classicCycle[classicIndex % classicCycle.length];
+        const dur = nextMode.includes("GREEN") ? 6000 : 1200;
+        applyPhase(nextMode, dur, vehicles);
+        addLog(`CLASSIQUE→ ${nextMode}`);
+        document.getElementById('phase-dur').textContent = (dur/1000).toFixed(0);
+      }
+    }
+  }
+
+  // Véhicules
+  let counts={N:0,S:0,E:0,W:0};
+  let waiting=0;
+  for(let i=vehicles.length-1;i>=0;i--){
+    const v=vehicles[i];
+    v.update(vehicles);
+    if(!v.hasCrossed) counts[v.dir]++;
+    if(v.speed<0.05) waiting++;
+    if(v.mesh.position.length()>220){
+      scene.remove(v.mesh);
+      vehicles.splice(i,1);
+      throughputCount++; totalPassed++;
+    }
+  }
+
+  // Phase timer HUD
+  const elapsed=Date.now()-phaseStart;
+  const pct=lightMode.startsWith("AMBULANCE_")?1:Math.max(0,1-elapsed/currentPhaseDur);
+  document.getElementById('pfill').style.width=(pct*100)+'%';
+  document.getElementById('pfill').style.background=
+    lightMode.includes('GREEN')||lightMode.startsWith("AMBULANCE_")?'#43a047':lightMode.includes('ORANGE')?'#ff9800':'#e53935';
+  
+  let phaseDispName = lightMode;
+  if(lightMode.startsWith("AMBULANCE_")) phaseDispName = 'CORRIDOR 🚑';
+  else if(lightMode.endsWith("_GREEN")) phaseDispName = 'VERT ENTRÉE ' + lightMode.charAt(0);
+  else if(lightMode.endsWith("_ORANGE")) phaseDispName = 'AMBRE ENTRÉE ' + lightMode.charAt(0);
+  document.getElementById('phase-name').textContent=phaseDispName;
+  
+  const remaining=Math.max(0,(currentPhaseDur-elapsed)/1000);
+  document.getElementById('phase-cd').textContent=lightMode.startsWith("AMBULANCE_")?'–':remaining.toFixed(1)+'s';
+
+  // Stats HUD
+  if(frame%12===0){
+    document.getElementById('h-cars').textContent=vehicles.length;
+    document.getElementById('h-total').textContent=totalPassed;
+    document.getElementById('m-ns-q').textContent=`${counts.N} / ${counts.S}`;
+    document.getElementById('m-ew-q').textContent=`${counts.E} / ${counts.W}`;
+    
+    ["n","s","e","w"].forEach(d => {
+      let q = counts[d.toUpperCase()];
+      let dens = Math.min(100, q * 8);
+      document.getElementById('bar-'+d).style.width=dens+'%';
+      document.getElementById('cnt-'+d).textContent=q;
+      document.getElementById('bar-'+d).style.background=dens>60?'#e53935':dens>35?'#ff9800':(d==='n'||d==='s')?'#1a4acc':'#43a047';
+    });
+    
+    const avgW=waiting>0?(2+waiting*0.8).toFixed(1)+'s':'0.0s';
+    document.getElementById('m-wait').textContent=avgW;
+  }
+
+  renderer.render(scene,camera);
+}
+animate();
+
+window.addEventListener('resize',()=>{
+  const a=window.innerWidth/window.innerHeight;
+  camera.left=-d*a; camera.right=d*a;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth,window.innerHeight);
+});
+</script>
+</body>
+</html>
